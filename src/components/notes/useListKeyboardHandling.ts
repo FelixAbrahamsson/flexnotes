@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { RefObject } from "react";
+import { getDisplayedNeighbors } from "@/utils/listItems";
 import type { ListItem } from "@/types";
 
 interface ListKeyboardParams {
@@ -67,23 +68,15 @@ export function useListKeyboardHandling({
 
         // Only handle if cursor is at the very start with no selection
         if (cursorPos === 0 && selectionEnd === 0) {
-          const index = currentItems.findIndex((i) => i.id === id);
-
-          // If this is the first item and it's empty, just delete it
-          if (index === 0) {
-            if (item.text.trim() === "") {
-              e.preventDefault();
-              deleteItem(id);
-            }
-            return;
-          }
-
-          // Find the previous unchecked item to merge with
-          // (we only show unchecked items together, so merge within that group)
-          const prevItem = currentItems[index - 1];
-          if (prevItem && !prevItem.checked) {
+          // Merge into the item displayed above, skipping any items in the
+          // other (ticked/unticked) section that sit between them in the array
+          if (getDisplayedNeighbors(id, currentItems).prev) {
             e.preventDefault();
             mergeWithPreviousItem(id);
+          } else if (item.text.trim() === "") {
+            // First in its section and empty: just delete it
+            e.preventDefault();
+            deleteItem(id);
           }
           return;
         }

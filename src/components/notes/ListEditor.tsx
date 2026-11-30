@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react
 import { Plus, Trash2, RotateCcw } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ListItemRow } from "./ListItemRow";
-import { getItemWithChildren } from "@/utils/listItems";
+import { getDisplayedNeighbors, getItemWithChildren } from "@/utils/listItems";
 import { useListKeyboardHandling } from "./useListKeyboardHandling";
 import type { ListItem, ListContent } from "@/types";
 
@@ -37,7 +37,12 @@ interface DragState {
 export function ListEditor({ content, onChange }: ListEditorProps) {
   const confirm = useConfirm();
   const [items, setItems] = useState<ListItem[]>([]);
-  const [focusedId, setFocusedId] = useState<string | null>(null);
+  // An object rather than a plain id, so asking for the same item again (after
+  // the user has clicked elsewhere) still moves focus.
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
+  const setFocusedId = useCallback((id: string | null) => {
+    setFocusRequest(id === null ? null : { id });
+  }, []);
   const [draggedIds, setDraggedIds] = useState<string[]>([]);
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
   const [swipeState, setSwipeState] = useState<{
@@ -173,7 +178,7 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
     setItems(newItems);
     saveItems(newItems);
     setFocusedId(newItem.id);
-  }, [saveItems]);
+  }, [saveItems, setFocusedId]);
 
   const updateItem = useCallback((id: string, updates: Partial<ListItem>) => {
     const newItems = itemsRef.current.map((item) =>
@@ -234,23 +239,24 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
     setItems(newItems);
     saveItems(newItems);
     setFocusedId(newItem.id);
-  }, [saveItems]);
+  }, [saveItems, setFocusedId]);
 
   // Merge current item with the previous item (backspace at start)
   const mergeWithPreviousItem = useCallback((id: string) => {
     const currentItems = itemsRef.current;
-    const index = currentItems.findIndex((item) => item.id === id);
-    if (index <= 0) return;
+    const currentItem = currentItems.find((item) => item.id === id);
+    const prevItem = getDisplayedNeighbors(id, currentItems).prev;
+    if (!currentItem || !prevItem) return;
 
-    const currentItem = currentItems[index];
-    const prevItem = currentItems[index - 1];
     const cursorPosition = prevItem.text.length; // Where to place cursor after merge
 
-    const newItems = [
-      ...currentItems.slice(0, index - 1),
-      { ...prevItem, text: prevItem.text + currentItem.text },
-      ...currentItems.slice(index + 1),
-    ];
+    const newItems = currentItems
+      .filter((item) => item.id !== id)
+      .map((item) =>
+        item.id === prevItem.id
+          ? { ...item, text: item.text + currentItem.text }
+          : item,
+      );
 
     setItems(newItems);
     saveItems(newItems);
@@ -264,7 +270,7 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
         textarea.selectionEnd = cursorPosition;
       }
     }, 0);
-  }, [saveItems]);
+  }, [saveItems, setFocusedId]);
 
   // Toggle checked state - when checking, also check all children
   const toggleChecked = useCallback((id: string) => {
@@ -278,7 +284,7 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
       // Blur the item's textarea before it moves into the completed section,
       // otherwise focus (and the caret) follows the item down to the bottom.
       inputRefs.current.get(id)?.blur();
-      setFocusedId((current) => (current === id ? null : current));
+      setFocusRequest((current) => (current?.id === id ? null : current));
 
       // Checking - also check all children
       const idsToCheck = getItemWithChildren(id, currentItems);
@@ -302,20 +308,12 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
   }, [saveItems]);
 
   // Delete via the keyboard: the caret has to go somewhere, so move it to the
-  // neighbour shown next to the item. Ticked and unticked items are displayed
-  // in separate sections, so array neighbours may be far apart on screen.
+  // neighbour shown next to the item.
   const deleteItemAndFocusNeighbor = useCallback((id: string) => {
-    const currentItems = itemsRef.current;
-    const deleted = currentItems.find((item) => item.id === id);
-    const section = currentItems.filter(
-      (item) => item.checked === deleted?.checked,
-    );
-    const index = section.findIndex((item) => item.id === id);
-    const neighbor = section[index - 1] ?? section[index + 1];
-
+    const { prev, next } = getDisplayedNeighbors(id, itemsRef.current);
     deleteItem(id);
-    setFocusedId(neighbor?.id ?? null);
-  }, [deleteItem]);
+    setFocusedId((prev ?? next)?.id ?? null);
+  }, [deleteItem, setFocusedId]);
 
   const indentItem = useCallback((id: string, direction: 1 | -1) => {
     const newItems = itemsRef.current.map((item) => {
@@ -670,18 +668,18 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
 
   // Focus management - also scroll into view for mobile keyboards
   useEffect(() => {
-    if (focusedId) {
-      const input = inputRefs.current.get(focusedId);
-      if (input) {
-        input.focus();
-        // On mobile, scroll the input into view after a short delay
-        // to account for the keyboard appearing
-        setTimeout(() => {
-          input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }, 300);
-      }
-    }
-  }, [focusedId]);
+    if (!focusRequest) return;
+    const input = inputRefs.current.get(focusRequest.id);
+    // Already focused: nothing to do, and don't scroll the view
+    if (!input || input === document.activeElement) return;
+
+    input.focus();
+    // On mobile, scroll the input into view after a short delay
+    // to account for the keyboard appearing
+    setTimeout(() => {
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 300);
+  }, [focusRequest]);
 
   const uncheckedItems = items.filter((item) => !item.checked);
   const checkedItems = items.filter((item) => item.checked);

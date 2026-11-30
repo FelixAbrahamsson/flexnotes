@@ -32,3 +32,20 @@ export function getItemWithChildren<T extends { id: string; indent?: number }>(
 
   return ids
 }
+
+/**
+ * Return the items displayed directly before and after `itemId`. Ticked and
+ * unticked items are displayed in separate sections but share one array, so
+ * these aren't necessarily its neighbours in the array.
+ */
+export function getDisplayedNeighbors<T extends { id: string; checked: boolean }>(
+  itemId: string,
+  itemList: T[]
+): { prev?: T; next?: T } {
+  const item = itemList.find((i) => i.id === itemId)
+  if (!item) return {}
+
+  const section = itemList.filter((i) => i.checked === item.checked)
+  const index = section.indexOf(item)
+  return { prev: section[index - 1], next: section[index + 1] }
+}

@@ -228,3 +228,88 @@ describe('ListEditor focus and scroll when removing items', () => {
     expect((document.activeElement as HTMLTextAreaElement).value).toBe('todo')
   })
 })
+
+describe('ListEditor Backspace with ticked items in between', () => {
+  const backspaceAtStart = (ta: HTMLTextAreaElement) => {
+    ta.focus()
+    ta.setSelectionRange(0, 0)
+    fireEvent.keyDown(ta, { key: 'Backspace' })
+  }
+  const byValue = (text: string) => textareas().find((t) => t.value === text)!
+  const focusedText = () => (document.activeElement as HTMLTextAreaElement).value
+
+  it('merges into the previous unticked item, skipping ticked ones', () => {
+    const { onChange } = renderEditor([
+      { text: 'foo' },
+      { text: 'done', checked: true },
+      { text: 'bar' },
+    ])
+    backspaceAtStart(byValue('bar'))
+
+    expect(lastItems(onChange).map((i) => [i.text, i.checked])).toEqual([
+      ['foobar', false],
+      ['done', true],
+    ])
+    expect(focusedText()).toBe('foobar')
+  })
+
+  it('removes an empty item and moves to the previous unticked item', () => {
+    const { onChange } = renderEditor([
+      { text: 'foo' },
+      { text: 'done', checked: true },
+      { text: '' },
+    ])
+    backspaceAtStart(byValue(''))
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['foo', 'done'])
+    expect(focusedText()).toBe('foo')
+  })
+
+  it('removes an empty first visible item that has ticked items before it', () => {
+    const { onChange } = renderEditor([
+      { text: 'done', checked: true },
+      { text: '' },
+      { text: 'todo' },
+    ])
+    backspaceAtStart(byValue(''))
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['done', 'todo'])
+    expect(focusedText()).toBe('todo')
+  })
+
+  it('removes an empty first item when nothing is ticked', () => {
+    const { onChange } = renderEditor([{ text: '' }, { text: 'todo' }])
+    backspaceAtStart(byValue(''))
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['todo'])
+    expect(focusedText()).toBe('todo')
+  })
+
+  it('leaves a non-empty first visible item alone', () => {
+    const { onChange } = renderEditor([{ text: 'done', checked: true }, { text: 'todo' }])
+    backspaceAtStart(byValue('todo'))
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('does not merge a ticked item into an unticked one', () => {
+    const { onChange } = renderEditor([{ text: 'todo' }, { text: 'done', checked: true }])
+    backspaceAtStart(byValue('done'))
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('moves the cursor even if the target was the last item focused by the editor', () => {
+    const { onChange } = renderEditor([{ text: 'a' }])
+    // Enter at the start adds an empty item above; the editor focuses "a"
+    const a = byValue('a')
+    a.focus()
+    a.setSelectionRange(0, 0)
+    fireEvent.keyDown(a, { key: 'Enter' })
+    // The user then clicks into the empty item and deletes it
+    backspaceAtStart(byValue(''))
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['a'])
+    expect(focusedText()).toBe('a')
+  })
+})

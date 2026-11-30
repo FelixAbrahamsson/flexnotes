@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getItemWithChildren } from './listItems'
+import { getDisplayedNeighbors, getItemWithChildren } from './listItems'
 
 const item = (id: string, indent = 0) => ({ id, indent })
 
@@ -31,5 +31,28 @@ describe('getItemWithChildren', () => {
 
   it('returns an empty array when the item is not found', () => {
     expect(getItemWithChildren('missing', [item('a')])).toEqual([])
+  })
+})
+
+describe('getDisplayedNeighbors', () => {
+  const items = [
+    { id: 'a', checked: false },
+    { id: 'x', checked: true },
+    { id: 'b', checked: false },
+    { id: 'y', checked: true },
+  ]
+  const ids = (id: string) => {
+    const { prev, next } = getDisplayedNeighbors(id, items)
+    return [prev?.id, next?.id]
+  }
+
+  it('only considers items in the same section', () => {
+    expect(ids('a')).toEqual([undefined, 'b'])
+    expect(ids('b')).toEqual(['a', undefined])
+    expect(ids('y')).toEqual(['x', undefined])
+  })
+
+  it('returns nothing for an unknown item', () => {
+    expect(ids('nope')).toEqual([undefined, undefined])
   })
 })
