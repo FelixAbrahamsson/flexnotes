@@ -121,6 +121,8 @@ export const ListItemRow = memo(function ListItemRow({
       </button>
 
       <button
+        // Keep the caret in the item being edited instead of focusing the button
+        onMouseDown={(e) => e.preventDefault()}
         onClick={onDelete}
         className="p-1 mt-0.5 text-gray-300 dark:text-gray-600 hover:text-gray-500 dark:hover:text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0"
         type="button"

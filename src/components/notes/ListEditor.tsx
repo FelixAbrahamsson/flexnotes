@@ -293,18 +293,29 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
     }
   }, [saveItems, updateItem]);
 
+  // Delete via the x button. Doesn't move focus: focusing another item would
+  // also scroll to it, and the view should stay where the user clicked.
   const deleteItem = useCallback((id: string) => {
-    const currentItems = itemsRef.current;
-    const index = currentItems.findIndex((item) => item.id === id);
-    const newItems = currentItems.filter((item) => item.id !== id);
+    const newItems = itemsRef.current.filter((item) => item.id !== id);
     setItems(newItems);
     saveItems(newItems);
-
-    if (newItems.length > 0) {
-      const newFocusIndex = Math.max(0, index - 1);
-      setFocusedId(newItems[newFocusIndex]?.id ?? null);
-    }
   }, [saveItems]);
+
+  // Delete via the keyboard: the caret has to go somewhere, so move it to the
+  // neighbour shown next to the item. Ticked and unticked items are displayed
+  // in separate sections, so array neighbours may be far apart on screen.
+  const deleteItemAndFocusNeighbor = useCallback((id: string) => {
+    const currentItems = itemsRef.current;
+    const deleted = currentItems.find((item) => item.id === id);
+    const section = currentItems.filter(
+      (item) => item.checked === deleted?.checked,
+    );
+    const index = section.findIndex((item) => item.id === id);
+    const neighbor = section[index - 1] ?? section[index + 1];
+
+    deleteItem(id);
+    setFocusedId(neighbor?.id ?? null);
+  }, [deleteItem]);
 
   const indentItem = useCallback((id: string, direction: 1 | -1) => {
     const newItems = itemsRef.current.map((item) => {
@@ -339,7 +350,7 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
     shiftEnterPressedRef,
     setFocusedId,
     splitItem,
-    deleteItem,
+    deleteItem: deleteItemAndFocusNeighbor,
     mergeWithPreviousItem,
     indentItem,
   });

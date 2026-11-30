@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, fireEvent, screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, fireEvent, screen, act } from '@testing-library/react'
 import { ListEditor } from './ListEditor'
 import { ConfirmProvider } from '@/components/ui/ConfirmDialog'
 import type { ListItem } from '@/types'
@@ -172,5 +172,59 @@ describe('ListEditor checkbox hierarchy', () => {
     expect(byText.parent).toBe(true)
     expect(byText.child).toBe(true)
     expect(byText.sibling).toBe(false)
+  })
+})
+
+describe('ListEditor focus and scroll when removing items', () => {
+  const scrollIntoView = vi.fn()
+  const original = Element.prototype.scrollIntoView
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    scrollIntoView.mockClear()
+    Element.prototype.scrollIntoView = scrollIntoView
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    Element.prototype.scrollIntoView = original
+  })
+
+  const rowButtons = (text: string) => {
+    const ta = textareas().find((t) => t.value === text)!
+    const buttons = ta.parentElement!.querySelectorAll('button')
+    return { checkbox: buttons[0], remove: buttons[buttons.length - 1] }
+  }
+
+  it('clicking x after ticking the item above does not jump to the completed section', () => {
+    const { onChange } = renderEditor([{ text: 'a' }, { text: 'b' }, { text: 'c' }])
+    textareas()[0].focus()
+    fireEvent.click(rowButtons('a').checkbox)
+    fireEvent.click(rowButtons('b').remove)
+    act(() => vi.advanceTimersByTime(1000))
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['a', 'c'])
+    expect(textareas()).not.toContain(document.activeElement)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('clicking x leaves the cursor in the item being edited', () => {
+    renderEditor([{ text: 'a' }, { text: 'b' }, { text: 'c' }])
+    const c = textareas()[2]
+    c.focus()
+    fireEvent.click(rowButtons('b').remove)
+    act(() => vi.advanceTimersByTime(1000))
+
+    expect(document.activeElement).toBe(c)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('Backspace on an empty first item focuses the next unticked item, not a ticked one', () => {
+    renderEditor([{ text: '' }, { text: 'done', checked: true }, { text: 'todo' }])
+    const first = textareas()[0]
+    first.focus()
+    fireEvent.keyDown(first, { key: 'Backspace' })
+
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe('todo')
   })
 })
