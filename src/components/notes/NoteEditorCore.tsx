@@ -538,7 +538,7 @@ export function NoteEditorCore({
             content={content}
             onChange={setContent}
             placeholder="Start typing..."
-            onImageDrop={handleImageUpload}
+            onImagePaste={handleImageUpload}
           />
         ) : (
           <TextEditor

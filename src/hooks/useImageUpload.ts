@@ -1,6 +1,10 @@
-import { useState, useCallback, useRef, type RefObject } from 'react'
+import { useState, useCallback, useEffect, useRef, type RefObject } from 'react'
 import { useImageStore } from '@/stores/imageStore'
 import { processImage } from '@/services/imageProcessor'
+
+// Browsers fire dragover at least every ~500ms during a drag, even when the
+// pointer is still. If it stops for this long, the drag is over.
+const DRAG_TIMEOUT_MS = 1000
 
 interface UseImageUploadOptions {
   noteId: string | undefined
@@ -37,6 +41,14 @@ export function useImageUpload({
   const { uploadImage, getImageUrl, uploading } = useImageStore()
   const [isDragging, setIsDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const dragTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const stopDragging = useCallback(() => {
+    clearTimeout(dragTimeoutRef.current)
+    setIsDragging(false)
+  }, [])
+
+  useEffect(() => () => clearTimeout(dragTimeoutRef.current), [])
 
   const handleImageUpload = useCallback(
     async (files: FileList | null) => {
@@ -71,8 +83,12 @@ export function useImageUpload({
     e.stopPropagation()
     if (e.dataTransfer.types.includes('Files')) {
       setIsDragging(true)
+      // Cancelling the drag (Escape) or leaving the window doesn't reliably
+      // give a dragleave we can recognise, so don't depend on it alone.
+      clearTimeout(dragTimeoutRef.current)
+      dragTimeoutRef.current = setTimeout(stopDragging, DRAG_TIMEOUT_MS)
     }
-  }, [])
+  }, [stopDragging])
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -85,15 +101,15 @@ export function useImageUpload({
       e.clientY < rect.top ||
       e.clientY > rect.bottom
     ) {
-      setIsDragging(false)
+      stopDragging()
     }
-  }, [])
+  }, [stopDragging])
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      setIsDragging(false)
+      stopDragging()
 
       if (!noteId || noteType === 'list') return
 
@@ -102,7 +118,7 @@ export function useImageUpload({
         handleImageUpload(files)
       }
     },
-    [noteId, noteType, handleImageUpload]
+    [noteId, noteType, handleImageUpload, stopDragging]
   )
 
   return {

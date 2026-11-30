@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useImperativeHandle, forwardRef, useState, useRef } from 'react'
+import { useEffect, useCallback, useImperativeHandle, forwardRef, useRef } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -16,13 +16,13 @@ import { common, createLowlight } from 'lowlight'
 // Create lowlight instance with common languages (js, ts, python, css, html, json, bash, etc.)
 const lowlight = createLowlight(common)
 
-import { ImagePlus } from 'lucide-react'
 import { looksLikeMarkdown, markdownToSafeHtml } from '@/utils/markdown'
 
 interface MarkdownEditorProps {
   content: string
   onChange: (content: string) => void
-  onImageDrop?: (files: FileList) => void
+  /** Called with pasted images. Dropped ones are handled by the parent. */
+  onImagePaste?: (files: FileList) => void
   placeholder?: string
 }
 
@@ -31,17 +31,16 @@ export interface MarkdownEditorHandle {
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
-  function MarkdownEditor({ content, onChange, onImageDrop, placeholder }, ref) {
-  const [isDragging, setIsDragging] = useState(false)
-  const onImageDropRef = useRef(onImageDrop)
+  function MarkdownEditor({ content, onChange, onImagePaste, placeholder }, ref) {
+  const onImagePasteRef = useRef(onImagePaste)
   // Set when Ctrl/Cmd+Shift+V is pressed so the next paste skips markdown
   // conversion and inserts raw text instead.
   const plainPasteRef = useRef(false)
 
   // Keep ref updated
   useEffect(() => {
-    onImageDropRef.current = onImageDrop
-  }, [onImageDrop])
+    onImagePasteRef.current = onImagePaste
+  }, [onImagePaste])
 
   const editor = useEditor({
     extensions: [
@@ -101,28 +100,20 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         // Only handle if not moved (i.e., dropped from outside)
         if (moved) return false
 
-        const files = event.dataTransfer?.files
-        if (files && files.length > 0) {
-          const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'))
-          if (imageFiles.length > 0 && onImageDropRef.current) {
-            event.preventDefault()
-            const dt = new DataTransfer()
-            imageFiles.forEach(f => dt.items.add(f))
-            onImageDropRef.current(dt.files)
-            return true // Handled
-          }
-        }
-        return false // Let TipTap handle it
+        // Dropped files are uploaded by the note editor around us, which the
+        // event bubbles up to. Returning true stops TipTap from also handling
+        // them and the browser from opening the file.
+        return (event.dataTransfer?.files.length ?? 0) > 0
       },
       handlePaste: (_view, event) => {
         const files = event.clipboardData?.files
         if (files && files.length > 0) {
           const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'))
-          if (imageFiles.length > 0 && onImageDropRef.current) {
+          if (imageFiles.length > 0 && onImagePasteRef.current) {
             event.preventDefault()
             const dt = new DataTransfer()
             imageFiles.forEach(f => dt.items.add(f))
-            onImageDropRef.current(dt.files)
+            onImagePasteRef.current(dt.files)
             return true // Handled
           }
         }
@@ -258,75 +249,12 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     insertImage,
   }), [insertImage])
 
-  // Handle drag and drop on the container (capture phase to intercept before TipTap)
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    if (e.dataTransfer.types.includes('Files')) {
-      setIsDragging(true)
-    }
-  }, [])
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    if (e.dataTransfer.types.includes('Files')) {
-      setIsDragging(true)
-    }
-  }, [])
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    // Only handle if leaving the container entirely
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = e.clientX
-    const y = e.clientY
-    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
-      setIsDragging(false)
-    }
-  }, [])
-
-  // Drop handler for the overlay - this intercepts drops before TipTap
-  const handleDropOnOverlay = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setIsDragging(false)
-
-    const files = e.dataTransfer.files
-    if (files.length > 0 && onImageDrop) {
-      const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'))
-      if (imageFiles.length > 0) {
-        const dt = new DataTransfer()
-        imageFiles.forEach(f => dt.items.add(f))
-        onImageDrop(dt.files)
-      }
-    }
-  }, [onImageDrop])
-
   if (!editor) {
     return null
   }
 
   return (
-    <div
-      className="relative"
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-    >
-      {/* Drop overlay - appears when dragging */}
-      {isDragging && (
-        <div
-          className="absolute inset-0 z-10 bg-primary-50 dark:bg-primary-900/30 flex items-center justify-center rounded-lg"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={handleDropOnOverlay}
-        >
-          <div className="text-center">
-            <ImagePlus className="w-12 h-12 text-primary-500 dark:text-primary-400 mx-auto mb-2" />
-            <p className="text-sm font-medium text-primary-600 dark:text-primary-400">
-              Drop images here
-            </p>
-          </div>
-        </div>
-      )}
-
+    <div className="relative">
       <EditorContent editor={editor} />
     </div>
   )
