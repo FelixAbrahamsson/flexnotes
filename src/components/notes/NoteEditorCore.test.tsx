@@ -101,3 +101,35 @@ describe('NoteEditorCore image drop overlay', () => {
     expect(overlays()).toHaveLength(0)
   })
 })
+
+describe('NoteEditorCore list undo', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('drops the undo toast when another note is opened in the same editor', () => {
+    vi.useFakeTimers()
+    const listNote = (id: string, text: string): Note => ({
+      ...note('list'),
+      id,
+      content: JSON.stringify({ items: [{ id: `${id}-1`, text, checked: false, indent: 0 }] }),
+    })
+    const tree = (n: Note) => (
+      <ToastProvider>
+        <ConfirmProvider>
+          <NoteEditorCore note={n} />
+        </ConfirmProvider>
+      </ToastProvider>
+    )
+    const { rerender } = render(tree(listNote('a', 'from a')))
+    const row = (screen.getByDisplayValue('from a') as HTMLElement).parentElement!
+    const buttons = row.querySelectorAll('button')
+    fireEvent.click(buttons[buttons.length - 1])
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy()
+
+    rerender(tree(listNote('b', 'from b')))
+    act(() => vi.advanceTimersByTime(300))
+
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+})
