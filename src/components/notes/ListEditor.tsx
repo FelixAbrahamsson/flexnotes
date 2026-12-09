@@ -1,8 +1,15 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { Plus, Trash2, RotateCcw } from "lucide-react";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { useToast } from "@/components/ui/Toast";
 import { ListItemRow } from "./ListItemRow";
-import { getDisplayedNeighbors, getItemWithChildren } from "@/utils/listItems";
+import {
+  getDisplayedItemWithChildren,
+  getDisplayedNeighbors,
+  getItemWithChildren,
+  removeItems,
+  restoreItems,
+} from "@/utils/listItems";
 import { useListKeyboardHandling } from "./useListKeyboardHandling";
 import type { ListItem, ListContent } from "@/types";
 
@@ -25,6 +32,19 @@ function indentForItemAfter(items: ListItem[], index: number): number {
 }
 const SWIPE_THRESHOLD = 40; // pixels to swipe for one indent level
 
+/** How many ticks/removals can be undone in a row. */
+const MAX_UNDO = 20;
+
+function countLabel(count: number, action: string): string {
+  return count === 1 ? `Item ${action}` : `${count} items ${action}`;
+}
+
+/** A tick or removal that can be undone from the toast it shows. */
+interface UndoAction {
+  message: string;
+  undo: (items: ListItem[]) => ListItem[];
+}
+
 interface DragState {
   draggedIds: string[];
   startIndex: number;
@@ -36,6 +56,7 @@ interface DragState {
 
 export function ListEditor({ content, onChange }: ListEditorProps) {
   const confirm = useConfirm();
+  const showToast = useToast();
   const [items, setItems] = useState<ListItem[]>([]);
   // An object rather than a plain id, so asking for the same item again (after
   // the user has clicked elsewhere) still moves focus.
@@ -151,7 +172,40 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
     [onChange],
   );
 
-  // Get an item and all its children (items with higher indent that follow it)
+  // Ticks and removals that can be undone, latest last. Only reachable while
+  // the undo toast is showing: it's cleared when the toast goes away.
+  const undoStackRef = useRef<UndoAction[]>([]);
+  const dismissUndoToastRef = useRef<(() => void) | null>(null);
+
+  const showUndoToast = useCallback(() => {
+    const action = undoStackRef.current.at(-1);
+    if (!action) return;
+    dismissUndoToastRef.current = showToast({
+      key: "list-undo",
+      message: action.message,
+      onUndo: () => {
+        const undone = undoStackRef.current.pop();
+        if (!undone) return;
+        const newItems = undone.undo(itemsRef.current);
+        setItems(newItems);
+        saveItems(newItems);
+        requestAnimationFrame(batchResizeTextareas);
+        // Offer to undo the action before it, too
+        showUndoToast();
+      },
+      onClose: () => {
+        undoStackRef.current = [];
+      },
+    });
+  }, [showToast, saveItems, batchResizeTextareas]);
+
+  const recordUndo = useCallback((action: UndoAction) => {
+    undoStackRef.current = [...undoStackRef.current, action].slice(-MAX_UNDO);
+    showUndoToast();
+  }, [showUndoToast]);
+
+  // Undoing after the editor is gone would write to a note that's closed
+  useEffect(() => () => dismissUndoToastRef.current?.(), []);
 
   const addItem = useCallback((afterId?: string, initialText?: string) => {
     const currentItems = itemsRef.current;
@@ -287,33 +341,63 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
       setFocusRequest((current) => (current?.id === id ? null : current));
 
       // Checking - also check all children
-      const idsToCheck = getItemWithChildren(id, currentItems);
+      const idsToCheck = new Set(
+        getItemWithChildren(id, currentItems).filter(
+          (childId) => !currentItems.find((i) => i.id === childId)?.checked,
+        ),
+      );
       const newItems = currentItems.map((i) =>
-        idsToCheck.includes(i.id) ? { ...i, checked: true } : i,
+        idsToCheck.has(i.id) ? { ...i, checked: true } : i,
       );
       setItems(newItems);
       saveItems(newItems);
+      recordUndo({
+        message: countLabel(idsToCheck.size, "ticked"),
+        undo: (items) =>
+          items.map((i) => (idsToCheck.has(i.id) ? { ...i, checked: false } : i)),
+      });
     } else {
       // Unchecking - only uncheck this item
       updateItem(id, { checked: false });
     }
-  }, [saveItems, updateItem]);
+  }, [saveItems, updateItem, recordUndo]);
 
-  // Delete via the x button. Doesn't move focus: focusing another item would
-  // also scroll to it, and the view should stay where the user clicked.
+  // Remove items, undoably. Blurs an item being removed first: removing the
+  // focused textarea makes Android move focus to the top of the note, opening
+  // the keyboard and scrolling there.
+  const removeItemsWithUndo = useCallback((ids: string[]) => {
+    const active = document.activeElement;
+    if (ids.some((id) => inputRefs.current.get(id) === active)) {
+      (active as HTMLElement).blur();
+      setFocusRequest(null);
+    }
+    const { items: newItems, removed } = removeItems(itemsRef.current, ids);
+    if (removed.length === 0) return;
+    setItems(newItems);
+    saveItems(newItems);
+    recordUndo({
+      message: countLabel(removed.length, "removed"),
+      undo: (items) => restoreItems(items, removed),
+    });
+  }, [saveItems, recordUndo]);
+
+  // Delete via the x button, with the children shown under the item. Doesn't
+  // move focus: focusing another item would also scroll to it, and the view
+  // should stay where the user clicked.
   const deleteItem = useCallback((id: string) => {
+    removeItemsWithUndo(getDisplayedItemWithChildren(id, itemsRef.current));
+  }, [removeItemsWithUndo]);
+
+  // Delete via the keyboard (Backspace on an empty item): just that item, as
+  // a text edit. The caret has to go somewhere, so move it to the neighbour
+  // shown next to the item.
+  const deleteItemAndFocusNeighbor = useCallback((id: string) => {
+    const { prev, next } = getDisplayedNeighbors(id, itemsRef.current);
     const newItems = itemsRef.current.filter((item) => item.id !== id);
     setItems(newItems);
     saveItems(newItems);
-  }, [saveItems]);
-
-  // Delete via the keyboard: the caret has to go somewhere, so move it to the
-  // neighbour shown next to the item.
-  const deleteItemAndFocusNeighbor = useCallback((id: string) => {
-    const { prev, next } = getDisplayedNeighbors(id, itemsRef.current);
-    deleteItem(id);
     setFocusedId((prev ?? next)?.id ?? null);
-  }, [deleteItem, setFocusedId]);
+  }, [saveItems, setFocusedId]);
 
   const indentItem = useCallback((id: string, direction: 1 | -1) => {
     const newItems = itemsRef.current.map((item) => {
@@ -690,15 +774,15 @@ export function ListEditor({ content, onChange }: ListEditorProps) {
 
     const confirmed = await confirm({
       title: "Clear completed items",
-      message: `Remove ${completedCount} completed item${completedCount === 1 ? "" : "s"}? This cannot be undone.`,
+      message: `Remove ${completedCount} completed item${completedCount === 1 ? "" : "s"}?`,
       confirmText: "Clear",
       variant: "danger",
     });
 
     if (confirmed) {
-      const newItems = items.filter((item) => !item.checked);
-      setItems(newItems);
-      saveItems(newItems);
+      removeItemsWithUndo(
+        itemsRef.current.filter((item) => item.checked).map((item) => item.id),
+      );
     }
   };
 
