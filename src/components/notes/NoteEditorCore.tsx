@@ -531,7 +531,9 @@ export function NoteEditorCore({
 
         {/* Editor */}
         {note.note_type === "list" ? (
-          <ListEditor content={content} onChange={setContent} />
+          // Keyed by note so undo state (and its toast) doesn't carry over to
+          // another note opened in the same pane
+          <ListEditor key={note.id} content={content} onChange={setContent} />
         ) : note.note_type === "markdown" ? (
           <MarkdownEditor
             ref={markdownEditorRef}
