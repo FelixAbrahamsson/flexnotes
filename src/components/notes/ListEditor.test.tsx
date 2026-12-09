@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent, screen, act } from '@testing-library/react'
 import { ListEditor } from './ListEditor'
 import { ConfirmProvider } from '@/components/ui/ConfirmDialog'
+import { ToastProvider } from '@/components/ui/Toast'
 import type { ListItem } from '@/types'
 
 /**
@@ -25,9 +26,11 @@ function makeContent(items: Partial<ListItem>[]): string {
 function renderEditor(items: Partial<ListItem>[]) {
   const onChange = vi.fn()
   render(
-    <ConfirmProvider>
-      <ListEditor content={makeContent(items)} onChange={onChange} />
-    </ConfirmProvider>
+    <ToastProvider>
+      <ConfirmProvider>
+        <ListEditor content={makeContent(items)} onChange={onChange} />
+      </ConfirmProvider>
+    </ToastProvider>
   )
   return { onChange }
 }
@@ -311,5 +314,132 @@ describe('ListEditor Backspace with ticked items in between', () => {
 
     expect(lastItems(onChange).map((i) => i.text)).toEqual(['a'])
     expect(focusedText()).toBe('a')
+  })
+})
+
+describe('ListEditor x button and undo', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const rowButtons = (text: string) => {
+    const ta = textareas().find((t) => t.value === text)!
+    const buttons = ta.parentElement!.querySelectorAll('button')
+    return { checkbox: buttons[0], remove: buttons[buttons.length - 1] }
+  }
+  const undo = () => fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  const state = (onChange: ReturnType<typeof vi.fn>) =>
+    lastItems(onChange).map((i) => [i.text, i.checked, i.indent])
+
+  it('removes the children shown under the item', () => {
+    const { onChange } = renderEditor([
+      { text: 'parent' },
+      { text: 'child', indent: 1 },
+      { text: 'grandchild', indent: 2 },
+      { text: 'sibling' },
+    ])
+    fireEvent.click(rowButtons('parent').remove)
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['sibling'])
+  })
+
+  it('leaves a ticked child, which is shown in the completed section', () => {
+    const { onChange } = renderEditor([
+      { text: 'parent' },
+      { text: 'done child', indent: 1, checked: true },
+      { text: 'child', indent: 1 },
+    ])
+    fireEvent.click(rowButtons('parent').remove)
+
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['done child'])
+  })
+
+  it('blurs the item being removed rather than removing it while focused', () => {
+    renderEditor([{ text: 'a' }, { text: 'b' }])
+    const b = textareas()[1]
+    b.focus()
+    const blur = vi.spyOn(b, 'blur')
+    fireEvent.click(rowButtons('b').remove)
+
+    expect(blur).toHaveBeenCalled()
+    expect(textareas()).not.toContain(document.activeElement)
+  })
+
+  it('undoes a removal, putting the item and its children back in place', () => {
+    const items = [
+      { text: 'a' },
+      { text: 'parent' },
+      { text: 'child', indent: 1 },
+      { text: 'b' },
+    ]
+    const { onChange } = renderEditor(items)
+    fireEvent.click(rowButtons('parent').remove)
+    expect(screen.getByText('2 items removed')).toBeTruthy()
+    undo()
+
+    expect(state(onChange)).toEqual([
+      ['a', false, 0],
+      ['parent', false, 0],
+      ['child', false, 1],
+      ['b', false, 0],
+    ])
+  })
+
+  it('undoes a tick, leaving children that were already ticked', () => {
+    const { onChange } = renderEditor([
+      { text: 'parent' },
+      { text: 'done', indent: 1, checked: true },
+      { text: 'child', indent: 1 },
+    ])
+    fireEvent.click(rowButtons('parent').checkbox)
+    expect(screen.getByText('2 items ticked')).toBeTruthy()
+    undo()
+
+    expect(state(onChange)).toEqual([
+      ['parent', false, 0],
+      ['done', true, 1],
+      ['child', false, 1],
+    ])
+  })
+
+  it('shows one toast for several actions and undoes them latest first', () => {
+    const { onChange } = renderEditor([{ text: 'a' }, { text: 'b' }, { text: 'c' }])
+    fireEvent.click(rowButtons('a').checkbox)
+    fireEvent.click(rowButtons('b').remove)
+
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1)
+    expect(screen.getByText('Item removed')).toBeTruthy()
+
+    undo()
+    expect(state(onChange)).toEqual([
+      ['a', true, 0],
+      ['b', false, 0],
+      ['c', false, 0],
+    ])
+    expect(screen.getByText('Item ticked')).toBeTruthy()
+
+    undo()
+    expect(state(onChange)).toEqual([
+      ['a', false, 0],
+      ['b', false, 0],
+      ['c', false, 0],
+    ])
+  })
+
+  it('forgets the actions once the toast has gone', () => {
+    const { onChange } = renderEditor([{ text: 'a' }, { text: 'b' }])
+    fireEvent.click(rowButtons('a').remove)
+    act(() => vi.advanceTimersByTime(6000))
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+
+    fireEvent.click(rowButtons('b').remove)
+    undo()
+    act(() => vi.advanceTimersByTime(300))
+    expect(lastItems(onChange).map((i) => i.text)).toEqual(['b'])
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   })
 })

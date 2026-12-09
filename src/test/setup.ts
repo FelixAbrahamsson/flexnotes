@@ -24,6 +24,9 @@ if (!Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')) {
   })
 }
 
+// jsdom doesn't implement scrollIntoView; the list editor calls it after focusing.
+Element.prototype.scrollIntoView = Element.prototype.scrollIntoView ?? function () {}
+
 // Unmount React trees between tests to avoid cross-test DOM leakage.
 afterEach(() => {
   cleanup()
