@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { diffNotes, type DiffBlock } from './noteDiff'
+import { diffNotes, noteLines, type DiffBlock } from './noteDiff'
 
 type Item = { id: string; text: string; checked?: boolean; indent?: number }
 
@@ -216,6 +216,22 @@ describe('diffNotes for markdown', () => {
   it('does not report formatting for plain text changes', () => {
     const diff = diffNotes(md('<p>same</p><p>one</p>'), md('<p>same</p><p>two</p>'))
     expect(diff.other).toEqual([])
+  })
+
+  it('reports inline code formatting next to a text change', () => {
+    const diff = diffNotes(
+      md('<p><code>x</code></p><p>one</p>'),
+      md('<p>x</p><p>two</p>')
+    )
+    expect(diff.other).toEqual(['Formatting, links, images or blank lines differ'])
+  })
+
+  it('does not tick the line after an empty task item', () => {
+    const lines = noteLines(
+      md('<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label></label><div><p></p></div></li></ul><p>after</p>')
+    )
+    expect(lines).toEqual([expect.objectContaining({ text: 'after' })])
+    expect(lines[0].checked).toBeUndefined()
   })
 
   it('shows task item ticks', () => {
