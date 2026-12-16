@@ -119,6 +119,27 @@ describe('diffNotes list attribution', () => {
     expect(show([block])).toEqual(['moved ~ [a] / [A!] (both)'])
   })
 
+  it('attributes a parent dragged with its children to the side that moved them', () => {
+    const base = order('PCdef')
+    const local = base.map((i) => (i.id === 'C' ? { ...i, text: 'C edited' } : i))
+    const diff = diffNotes(list(local), list(order('defPC')), list(base))
+    const moved = diff.content.filter((b) => b.type === 'change')
+    expect(moved).toHaveLength(2)
+    expect(moved[0]).toMatchObject({ moved: true, changedBy: 'server' })
+    // C: moved on the server, edited here
+    expect(moved[1]).toMatchObject({ moved: true, changedBy: 'both' })
+  })
+
+  it('does not count an item added next to a moved one as moving it', () => {
+    const diff = diffNotes(
+      list([...order('ab'), { id: 'x', text: 'x' }, ...order('cde')]),
+      list(order('abdec')),
+      list(order('abcde'))
+    )
+    const moved = diff.content.find((b) => b.type === 'change' && b.moved)
+    expect(moved).toMatchObject({ changedBy: 'server' })
+  })
+
   it('keeps neighbouring edits by different sides apart', () => {
     const local = abcd.map((i) => (i.id === 'b' ? { ...i, text: 'b here' } : i))
     const server = abcd.map((i) => (i.id === 'c' ? { ...i, text: 'c there' } : i))
@@ -158,6 +179,25 @@ describe('diffNotes for markdown', () => {
     const diff = diffNotes(md('<p><strong>hi</strong></p>'), md('<p><em>hi</em></p>'))
     expect(diff.changeCount).toBe(0)
     expect(diff.other).toEqual(['Formatting, links or images differ'])
+  })
+
+  it('reports formatting differences next to text differences', () => {
+    const diff = diffNotes(
+      md('<p><a href="https://a">link</a></p><p>same</p><p>one</p>'),
+      md('<p><a href="https://b">link</a></p><p>same</p><p>two</p>')
+    )
+    expect(diff.changeCount).toBe(1)
+    expect(diff.other).toEqual(['Formatting, links or images differ'])
+  })
+
+  it('reports a replaced image, which has no text', () => {
+    const diff = diffNotes(md('<p>hi</p><img src="a.png">'), md('<p>hi</p><img src="b.png">'))
+    expect(diff.other).toEqual(['Formatting, links or images differ'])
+  })
+
+  it('does not report formatting for plain text changes', () => {
+    const diff = diffNotes(md('<p>same</p><p>one</p>'), md('<p>same</p><p>two</p>'))
+    expect(diff.other).toEqual([])
   })
 
   it('shows task item ticks', () => {
