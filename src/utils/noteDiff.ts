@@ -118,14 +118,15 @@ function parseList(content: string): ListItem[] {
  */
 function htmlLines(html: string): DiffLine[] {
   const lines: DiffLine[] = []
-  let pendingCheck: boolean | undefined
   for (const block of tokenizeHtmlBlocks(html ?? '')) {
+    // A task item's tick is in the same block as its text (blocks end after
+    // the item's paragraph), and goes on its first line only
     const check = block.match(/<li[^>]*data-checked="(true|false)"/i)
-    if (check) pendingCheck = check[1] === 'true'
+    let checked = check ? check[1] === 'true' : undefined
     const text = htmlToPlainText(block)
     for (const t of text === '' ? [] : text.split('\n')) {
-      lines.push({ text: t, html: block, ...(pendingCheck === undefined ? {} : { checked: pendingCheck }) })
-      pendingCheck = undefined
+      lines.push({ text: t, html: block, ...(checked === undefined ? {} : { checked }) })
+      checked = undefined
     }
   }
   return lines
@@ -154,8 +155,8 @@ type RawBlock = { type: 'same'; lines: DiffLine[] } | ChangeBlock
  */
 function normalizeBlock(html = ''): string {
   return html
-    .replace(/<\/?(?:ul|ol|pre)\b[^>]*>/gi, '')
-    .replace(/<\/?code\b[^>]*>/gi, '')
+    .replace(/<\/?(?:ul|ol)\b[^>]*>/gi, '')
+    .replace(/<pre\b[^>]*>\s*<code\b[^>]*>|<\/code>\s*<\/pre>/gi, '')
     .replace(/\n+$/, '')
 }
 
