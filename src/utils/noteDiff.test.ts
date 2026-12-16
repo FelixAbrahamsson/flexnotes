@@ -31,7 +31,7 @@ const show = (blocks: DiffBlock[]) =>
       ? `= ${b.lines.map((l) => l.text).join(', ')}`
       : b.type === 'skipped'
         ? `… ${b.count}`
-        : `~ [${b.local.map((l) => l.text).join(', ')}] / [${b.server.map((l) => l.text).join(', ')}]` +
+        : `${b.moved ? 'moved ' : ''}~ [${b.local.map((l) => l.text).join(', ')}] / [${b.server.map((l) => l.text).join(', ')}]` +
           (b.changedBy ? ` (${b.changedBy})` : '')
   )
 
@@ -94,6 +94,53 @@ describe('diffNotes for lists', () => {
   })
 })
 
+describe('diffNotes list attribution', () => {
+  const abcd = ['a', 'b', 'c', 'd'].map((id) => ({ id, text: id }))
+  const order = (ids: string) => ids.split('').map((id) => ({ id, text: id }))
+
+  it('shows a moved item once, as moved, by the side that moved it', () => {
+    const diff = diffNotes(list(abcd), list(order('bcda')), list(abcd))
+    expect(diff.changeCount).toBe(1)
+    expect(show(diff.content)).toEqual(['moved ~ [a] / [a] (server)', '= b', '… 2'])
+  })
+
+  it('handles neighbours swapped on this device', () => {
+    const diff = diffNotes(list(order('bacd')), list(abcd), list(abcd))
+    expect(diff.changeCount).toBe(1)
+    const block = diff.content.find((b) => b.type === 'change')!
+    expect(block).toMatchObject({ moved: true, changedBy: 'local' })
+  })
+
+  it('shows a move combined with an edit on the other side', () => {
+    const server = abcd.map((i) => (i.id === 'a' ? { ...i, text: 'A!' } : i))
+    const diff = diffNotes(list(order('bcda')), list(server), list(abcd))
+    const block = diff.content.find((b) => b.type === 'change')!
+    expect(block).toMatchObject({ moved: true, changedBy: 'both' })
+    expect(show([block])).toEqual(['moved ~ [a] / [A!] (both)'])
+  })
+
+  it('keeps neighbouring edits by different sides apart', () => {
+    const local = abcd.map((i) => (i.id === 'b' ? { ...i, text: 'b here' } : i))
+    const server = abcd.map((i) => (i.id === 'c' ? { ...i, text: 'c there' } : i))
+    const diff = diffNotes(list(local), list(server), list(abcd))
+    expect(show(diff.content)).toEqual([
+      '= a',
+      '~ [b here] / [b] (local)',
+      '~ [c] / [c there] (server)',
+      '= d',
+    ])
+  })
+
+  it('keeps items appended on each side apart', () => {
+    const diff = diffNotes(
+      list([...abcd, { id: 'x', text: 'mine' }]),
+      list([...abcd, { id: 'y', text: 'theirs' }]),
+      list(abcd)
+    )
+    expect(show(diff.content).slice(-2)).toEqual(['~ [mine] / [] (local)', '~ [] / [theirs] (server)'])
+  })
+})
+
 describe('diffNotes for text', () => {
   it('diffs lines of the plain text', () => {
     const diff = diffNotes(
@@ -101,6 +148,27 @@ describe('diffNotes for text', () => {
       text('<p>one</p><p>TWO</p><p>three</p>')
     )
     expect(show(diff.content)).toEqual(['= one', '~ [two] / [TWO]', '= three'])
+  })
+})
+
+describe('diffNotes for markdown', () => {
+  const md = (html: string) => ({ ...text(html), note_type: 'markdown' as const })
+
+  it('never calls versions that differ only in formatting the same', () => {
+    const diff = diffNotes(md('<p><strong>hi</strong></p>'), md('<p><em>hi</em></p>'))
+    expect(diff.changeCount).toBe(0)
+    expect(diff.other).toEqual(['Formatting, links or images differ'])
+  })
+
+  it('shows task item ticks', () => {
+    const task = (checked: boolean) =>
+      `<ul data-type="taskList"><li data-type="taskItem" data-checked="${checked}"><label><input type="checkbox"></label><div><p>ship it</p></div></li></ul>`
+    const diff = diffNotes(md(task(true)), md(task(false)))
+    const block = diff.content.find((b) => b.type === 'change')!
+    expect(block).toMatchObject({
+      local: [{ text: 'ship it', checked: true }],
+      server: [{ text: 'ship it', checked: false }],
+    })
   })
 })
 

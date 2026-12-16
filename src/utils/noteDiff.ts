@@ -1,5 +1,6 @@
 import { diffComm } from 'node-diff3'
 import { htmlToPlainText } from './noteContentConverter'
+import { tokenizeHtmlBlocks } from '@/services/noteMerge'
 import type { ListItem, Note } from '@/types'
 
 /**
@@ -10,7 +11,7 @@ import type { ListItem, Note } from '@/types'
 /** A line of a note as shown in the diff: a list item or a line of text. */
 export interface DiffLine {
   text: string
-  /** List items only */
+  /** List items and task items only */
   checked?: boolean
   indent?: number
 }
@@ -18,11 +19,24 @@ export interface DiffLine {
 /** Which side changed a block, relative to the version both started from. */
 export type ChangedBy = 'local' | 'server' | 'both'
 
+export interface ChangeBlock {
+  type: 'change'
+  local: DiffLine[]
+  server: DiffLine[]
+  /** Unset when there's no common version to compare with. */
+  changedBy?: ChangedBy
+  /**
+   * A list item that is in both versions, at different places (shown where
+   * it is on this device). Its text etc. may differ too.
+   */
+  moved?: boolean
+}
+
 export type DiffBlock =
   | { type: 'same'; lines: DiffLine[] }
   /** Unchanged lines left out between changes */
   | { type: 'skipped'; count: number }
-  | { type: 'change'; local: DiffLine[]; server: DiffLine[]; changedBy?: ChangedBy }
+  | ChangeBlock
 
 export interface NoteDiff {
   title?: { local: string; server: string }
@@ -60,14 +74,22 @@ export function diffNotes(local: Version, server: Version, base?: Version): Note
           parseList(server.content),
           base?.note_type === 'list' ? parseList(base.content) : undefined
         )
-      : diffText(toLines(local), toLines(server))
+      : diffText(noteLines(local), noteLines(server))
 
   const content = withContext(raw)
+  const changeCount = content.filter((b) => b.type === 'change').length
+
+  // What the diff shows is the text: never call versions the same when
+  // they differ in something it leaves out (formatting, links, images...)
+  if (changeCount === 0 && local.note_type === server.note_type && local.content !== server.content) {
+    other.push('Formatting, links or images differ')
+  }
+
   return {
     title: titleL !== titleS ? { local: titleL, server: titleS } : undefined,
     other,
     content,
-    changeCount: content.filter((b) => b.type === 'change').length,
+    changeCount,
   }
 }
 
@@ -80,16 +102,28 @@ function parseList(content: string): ListItem[] {
   }
 }
 
-function toLines(v: Pick<Version, 'content' | 'note_type'>): DiffLine[] {
-  const text = v.note_type === 'list'
-    ? parseList(v.content).map((i) => i.text).join('\n')
-    : htmlToPlainText(v.content ?? '')
-  return text === '' ? [] : text.split('\n').map((t) => ({ text: t }))
+/**
+ * Lines of an HTML note: the text of each block, with the tick of task list
+ * items.
+ */
+function htmlLines(html: string): DiffLine[] {
+  const lines: DiffLine[] = []
+  let pendingCheck: boolean | undefined
+  for (const block of tokenizeHtmlBlocks(html ?? '')) {
+    const check = block.match(/<li[^>]*data-checked="(true|false)"/i)
+    if (check) pendingCheck = check[1] === 'true'
+    const text = htmlToPlainText(block)
+    for (const t of text === '' ? [] : text.split('\n')) {
+      lines.push(pendingCheck === undefined ? { text: t } : { text: t, checked: pendingCheck })
+      pendingCheck = undefined
+    }
+  }
+  return lines
 }
 
 /** The whole note as lines: list items (with tick and indent) or lines of text. */
 export function noteLines(v: Pick<Version, 'content' | 'note_type'>): DiffLine[] {
-  return v.note_type === 'list' ? parseList(v.content).map(toLine) : toLines(v)
+  return v.note_type === 'list' ? parseList(v.content).map(toLine) : htmlLines(v.content)
 }
 
 function toLine(item: ListItem): DiffLine {
@@ -101,86 +135,95 @@ function sameItem(a: ListItem, b: ListItem): boolean {
 }
 
 /** Unchanged runs and changes, before context is trimmed. */
-type RawBlock =
-  | { type: 'same'; lines: DiffLine[] }
-  | { type: 'change'; local: DiffLine[]; server: DiffLine[]; changedBy?: ChangedBy }
+type RawBlock = { type: 'same'; lines: DiffLine[] } | ChangeBlock
 
 function diffText(local: DiffLine[], server: DiffLine[]): RawBlock[] {
-  return diffComm(
-    local.map((l) => l.text),
-    server.map((l) => l.text)
-  ).map((part) =>
-    'common' in part
-      ? { type: 'same' as const, lines: part.common!.map((text) => ({ text })) }
+  const key = (l: DiffLine) => `${l.checked ?? ''}|${l.text}`
+  const byKey = new Map([...local, ...server].map((l) => [key(l), l]))
+  return diffComm(local.map(key), server.map(key)).map((part) =>
+    part.common
+      ? { type: 'same' as const, lines: part.common.map((k) => byKey.get(k)!) }
       : {
           type: 'change' as const,
-          local: part.buffer1.map((text) => ({ text })),
-          server: part.buffer2.map((text) => ({ text })),
+          local: (part.buffer1 ?? []).map((k) => byKey.get(k)!),
+          server: (part.buffer2 ?? []).map((k) => byKey.get(k)!),
         }
   )
 }
 
 /**
  * List items have stable ids: line them up by id, so an item edited on one
- * side shows as that item changed rather than as one removed and one added.
+ * side shows as that item changed rather than as one removed and one added,
+ * and an item moved on one side shows as moved.
  */
 function diffLists(local: ListItem[], server: ListItem[], base?: ListItem[]): RawBlock[] {
   const localById = new Map(local.map((i) => [i.id, i]))
   const serverById = new Map(server.map((i) => [i.id, i]))
   const baseById = base && new Map(base.map((i) => [i.id, i]))
 
-  // Who changed an item: compared with the base where there is one
-  const changedBy = (id: string): ChangedBy | undefined => {
-    if (!baseById) return undefined
+  // The item before each one, to tell which side moved an item
+  const prevIds = (items: ListItem[]) => new Map(items.map((item, i) => [item.id, items[i - 1]?.id]))
+  const localPrev = prevIds(local)
+  const serverPrev = prevIds(server)
+  const basePrev = base && prevIds(base)
+
+  /** Who changed (or added, removed or moved) one item, compared with the base. */
+  const changedBy = (id: string, moved: boolean): ChangedBy | undefined => {
+    if (!baseById || !basePrev) return undefined
     const b = baseById.get(id)
     const l = localById.get(id)
     const s = serverById.get(id)
-    const lChanged = !b ? !!l : !l || !sameItem(l, b)
-    const sChanged = !b ? !!s : !s || !sameItem(s, b)
+    let lChanged = !b ? !!l : !l || !sameItem(l, b)
+    let sChanged = !b ? !!s : !s || !sameItem(s, b)
+    if (moved && b) {
+      lChanged ||= localPrev.get(id) !== basePrev.get(id)
+      sChanged ||= serverPrev.get(id) !== basePrev.get(id)
+    }
     return lChanged && sChanged ? 'both' : lChanged ? 'local' : sChanged ? 'server' : undefined
-  }
-  const combine = (ids: string[]): ChangedBy | undefined => {
-    const all = new Set(ids.map(changedBy).filter((c) => c !== undefined))
-    return all.size === 0 ? undefined : all.size === 1 ? [...all][0] : 'both'
   }
 
   const out: RawBlock[] = []
-  // Ids of the items in each change block, to work out who changed it
-  const blockIds = new Map<RawBlock, string[]>()
   const pushSame = (line: DiffLine) => {
     const last = out.at(-1)
     if (last?.type === 'same') last.lines.push(line)
     else out.push({ type: 'same', lines: [line] })
   }
-  const pushChange = (l: ListItem[], s: ListItem[]) => {
+  // Neighbouring changes share a block when the same side made them
+  const pushChange = (l: ListItem | undefined, s: ListItem | undefined, moved = false) => {
+    const id = (l ?? s)!.id
+    const by = changedBy(id, moved)
     const last = out.at(-1)
-    const ids = [...l, ...s].map((i) => i.id)
-    if (last?.type === 'change') {
-      // Merge adjacent changes into one block
-      last.local.push(...l.map(toLine))
-      last.server.push(...s.map(toLine))
-      const allIds = [...(blockIds.get(last) ?? []), ...ids]
-      blockIds.set(last, allIds)
-      last.changedBy = combine(allIds)
-    } else {
-      const block: RawBlock = { type: 'change', local: l.map(toLine), server: s.map(toLine), changedBy: combine(ids) }
-      blockIds.set(block, ids)
-      out.push(block)
+    if (!moved && last?.type === 'change' && !last.moved && last.changedBy === by) {
+      if (l) last.local.push(toLine(l))
+      if (s) last.server.push(toLine(s))
+      return
     }
+    out.push({
+      type: 'change',
+      local: l ? [toLine(l)] : [],
+      server: s ? [toLine(s)] : [],
+      changedBy: by,
+      ...(moved ? { moved: true } : {}),
+    })
   }
+
   for (const part of diffComm(local.map((i) => i.id), server.map((i) => i.id))) {
-    if ('common' in part) {
-      for (const id of part.common!) {
+    if (part.common) {
+      for (const id of part.common) {
         const l = localById.get(id)!
         const s = serverById.get(id)!
         if (sameItem(l, s)) pushSame(toLine(l))
-        else pushChange([l], [s])
+        else pushChange(l, s)
       }
-    } else {
-      pushChange(
-        part.buffer1.map((id) => localById.get(id)!),
-        part.buffer2.map((id) => serverById.get(id)!)
-      )
+      continue
+    }
+    for (const id of part.buffer1 ?? []) {
+      // In both versions but elsewhere: shown once, where it is here
+      const s = serverById.get(id)
+      pushChange(localById.get(id), s, s !== undefined)
+    }
+    for (const id of part.buffer2 ?? []) {
+      if (!localById.has(id)) pushChange(undefined, serverById.get(id))
     }
   }
   return out

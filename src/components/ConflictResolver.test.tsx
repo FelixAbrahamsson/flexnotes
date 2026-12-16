@@ -39,7 +39,7 @@ describe('ConflictResolver', () => {
           note_type: 'list',
           content: content('task 15 here'),
           _localUpdatedAt: new Date().toISOString(),
-          _base: { title: 'Work', note_type: 'list', content: content('task 15') },
+          _conflictBase: { title: 'Work', note_type: 'list', content: content('task 15') },
         } as unknown as LocalNote,
       ],
     })
