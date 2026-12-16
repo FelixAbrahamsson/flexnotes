@@ -80,12 +80,15 @@ export function diffNotes(local: Version, server: Version, base?: Version): Note
     const text = diffText(noteLines(local), noteLines(server))
     raw = text.blocks
     // The diff shows the text: say when the versions also differ in what it
-    // leaves out (formatting, links, images...)
+    // leaves out (formatting, links, images, empty lines, dividers...)
+    const textDiffers = raw.some((b) => b.type === 'change')
     if (
       local.note_type === server.note_type &&
-      (text.markupDiffers || imageSources(local.content) !== imageSources(server.content))
+      (text.markupDiffers ||
+        imageSources(local.content) !== imageSources(server.content) ||
+        (!textDiffers && local.content !== server.content))
     ) {
-      other.push('Formatting, links or images differ')
+      other.push('Formatting, links, images or blank lines differ')
     }
   }
 
@@ -144,6 +147,18 @@ function sameItem(a: ListItem, b: ListItem): boolean {
 /** Unchanged runs and changes, before context is trimmed. */
 type RawBlock = { type: 'same'; lines: DiffLine[] } | ChangeBlock
 
+/**
+ * A block's HTML without the list and code-block wrappers it may carry
+ * (the first item of a list includes the opening <ul>, for example), which
+ * change when lines are added around it.
+ */
+function normalizeBlock(html = ''): string {
+  return html
+    .replace(/<\/?(?:ul|ol|pre)\b[^>]*>/gi, '')
+    .replace(/<\/?code\b[^>]*>/gi, '')
+    .replace(/\n+$/, '')
+}
+
 /** All image sources in an HTML note, in order. */
 function imageSources(html: string): string {
   return [...(html ?? '').matchAll(/<img[^>]*\bsrc="([^"]*)"/gi)].map((m) => m[1]).join('\n')
@@ -162,7 +177,7 @@ function diffText(local: DiffLine[], server: DiffLine[]): { blocks: RawBlock[]; 
   for (const part of diffComm(local.map(key), server.map(key))) {
     if (part.common) {
       const lines = part.common.map(() => {
-        if (local[i].html !== server[j].html) markupDiffers = true
+        if (normalizeBlock(local[i].html) !== normalizeBlock(server[j].html)) markupDiffers = true
         j++
         return local[i++]
       })

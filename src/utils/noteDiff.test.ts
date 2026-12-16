@@ -178,7 +178,7 @@ describe('diffNotes for markdown', () => {
   it('never calls versions that differ only in formatting the same', () => {
     const diff = diffNotes(md('<p><strong>hi</strong></p>'), md('<p><em>hi</em></p>'))
     expect(diff.changeCount).toBe(0)
-    expect(diff.other).toEqual(['Formatting, links or images differ'])
+    expect(diff.other).toEqual(['Formatting, links, images or blank lines differ'])
   })
 
   it('reports formatting differences next to text differences', () => {
@@ -187,12 +187,30 @@ describe('diffNotes for markdown', () => {
       md('<p><a href="https://b">link</a></p><p>same</p><p>two</p>')
     )
     expect(diff.changeCount).toBe(1)
-    expect(diff.other).toEqual(['Formatting, links or images differ'])
+    expect(diff.other).toEqual(['Formatting, links, images or blank lines differ'])
   })
 
   it('reports a replaced image, which has no text', () => {
     const diff = diffNotes(md('<p>hi</p><img src="a.png">'), md('<p>hi</p><img src="b.png">'))
-    expect(diff.other).toEqual(['Formatting, links or images differ'])
+    expect(diff.other).toEqual(['Formatting, links, images or blank lines differ'])
+  })
+
+  it('never calls versions differing only in empty lines or dividers the same', () => {
+    expect(diffNotes(md('<p>a</p><p></p><p>b</p>'), md('<p>a</p><p>b</p>')).other).toEqual([
+      'Formatting, links, images or blank lines differ',
+    ])
+    expect(diffNotes(md('<p>a</p><hr><p>b</p>'), md('<p>a</p><p>b</p>')).other).toEqual([
+      'Formatting, links, images or blank lines differ',
+    ])
+  })
+
+  it('does not report formatting when an item is added at the top of a list', () => {
+    const diff = diffNotes(
+      md('<ul><li><p>new</p></li><li><p>one</p></li><li><p>two</p></li></ul>'),
+      md('<ul><li><p>one</p></li><li><p>two</p></li></ul>')
+    )
+    expect(diff.changeCount).toBe(1)
+    expect(diff.other).toEqual([])
   })
 
   it('does not report formatting for plain text changes', () => {
