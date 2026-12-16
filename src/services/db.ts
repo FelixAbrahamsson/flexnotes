@@ -11,6 +11,11 @@ export interface LocalNote extends Note {
   _serverVersion?: number
   /** Synced fields as they were at `_serverVersion`; the base for three-way merges. */
   _base?: SyncFields
+  /**
+   * While in conflict: the version both sides started from (`_base` then
+   * moves on to the server version). Shows who changed what in the resolver.
+   */
+  _conflictBase?: SyncFields
 }
 
 export interface LocalTag extends Tag {

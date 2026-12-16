@@ -185,7 +185,7 @@ export const useNoteStore = create<NoteState>((set, get) => ({
 
       // Convert LocalNote to Note for the UI
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const notes: Note[] = localNotes.map(({ _syncStatus, _localUpdatedAt, _serverUpdatedAt, _serverVersion, _base, ...note }) => ({
+      const notes: Note[] = localNotes.map(({ _syncStatus, _localUpdatedAt, _serverUpdatedAt, _serverVersion, _base, _conflictBase, ...note }) => ({
         ...note,
         is_deleted: note.is_deleted ?? false,
         deleted_at: note.deleted_at ?? null,

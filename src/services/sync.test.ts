@@ -164,6 +164,22 @@ describe('push', () => {
     expect(await db.pendingChanges.count()).toBe(1)
   })
 
+  it('keeps the version both sides started from, for showing who changed what', async () => {
+    const row = seedServerNote({ id: 'n1', content: '<p>one</p>' })
+    await syncedCopy(row)
+    editServerNote('n1', { content: '<p>one from B</p>' })
+    await editLocally('n1', { content: '<p>one from A</p>' })
+
+    await processPendingChanges(USER)
+
+    const local = await db.notes.get('n1')
+    expect(local?._conflictBase?.content).toBe('<p>one</p>')
+    expect(local?._base?.content).toBe('<p>one from B</p>')
+
+    await resolveConflict('n1', 'local')
+    expect((await db.notes.get('n1'))?._conflictBase).toBeUndefined()
+  })
+
   it('leaves pending changes for conflicted notes untouched', async () => {
     await db.notes.put(localNote({ id: 'n1', _syncStatus: 'conflict', _serverVersion: 1 }))
     await queueChange('note', 'n1', 'update')

@@ -4,7 +4,7 @@ import { useSyncStore } from "@/stores/syncStore";
 import { fetchServerNote } from "@/services/sync";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { formatRelativeDate } from "@/utils/formatters";
-import { diffNotes, noteLines, type ChangedBy, type DiffLine, type NoteDiff } from "@/utils/noteDiff";
+import { diffNotes, noteLines, type ChangeBlock, type DiffLine, type NoteDiff } from "@/utils/noteDiff";
 import type { LocalNote } from "@/services/db";
 import type { Note } from "@/types";
 
@@ -83,7 +83,7 @@ function ConflictItem({ localNote }: { localNote: LocalNote }) {
   }, [localNote.id]);
 
   const diff = useMemo(
-    () => (serverNote ? diffNotes(localNote, serverNote, localNote._base) : null),
+    () => (serverNote ? diffNotes(localNote, serverNote, localNote._conflictBase) : null),
     [localNote, serverNote],
   );
 
@@ -185,25 +185,30 @@ const WHERE: Record<"local" | "server", string> = {
   server: "the server",
 };
 
-/** E.g. "Added on this device" or "Changed on both". */
-function changeCaption(changedBy: ChangedBy | undefined, local: DiffLine[], server: DiffLine[]) {
+/** E.g. "Added on this device", "Changed on both" or "Moved on the server". */
+function changeCaption({ changedBy, local, server, moved }: ChangeBlock) {
+  const on = changedBy && (changedBy === "both" ? " on both" : ` on ${WHERE[changedBy]}`);
+  if (moved) {
+    const edited = JSON.stringify(local) !== JSON.stringify(server);
+    return `${edited ? "Moved and changed" : "Moved"}${on ?? ""}`;
+  }
   if (!changedBy) return undefined;
   if (changedBy === "both") return "Changed on both";
   const onlyOn = server.length === 0 ? "local" : local.length === 0 ? "server" : null;
-  if (onlyOn === null) return `Changed on ${WHERE[changedBy]}`;
-  return `${onlyOn === changedBy ? "Added" : "Removed"} on ${WHERE[changedBy]}`;
+  if (onlyOn === null) return `Changed${on}`;
+  return `${onlyOn === changedBy ? "Added" : "Removed"}${on}`;
 }
 
 /** The parts of the note that differ, with a little unchanged context. */
 function DiffView({ diff }: { diff: NoteDiff }) {
-  const nothing = !diff.title && diff.other.length === 0 && diff.changeCount === 0;
+  const count = diff.changeCount + (diff.title ? 1 : 0) + diff.other.length;
   return (
     <div className="mb-3 rounded-md border border-gray-200 dark:border-gray-700 text-sm overflow-hidden">
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-gray-50 dark:bg-gray-900/40 text-xs text-gray-500 dark:text-gray-400">
         <span>
-          {nothing
+          {count === 0
             ? "The two versions are the same"
-            : `${diff.changeCount + (diff.title ? 1 : 0)} difference${diff.changeCount + (diff.title ? 1 : 0) === 1 ? "" : "s"}`}
+            : `${count} difference${count === 1 ? "" : "s"}`}
         </span>
         <span className="flex gap-3">
           <span className={SIDE_STYLES.local.tag}>■ This device</span>
@@ -242,7 +247,7 @@ function DiffView({ diff }: { diff: NoteDiff }) {
             ) : (
               <ChangeBlock
                 key={i}
-                caption={changeCaption(block.changedBy, block.local, block.server)}
+                caption={changeCaption(block)}
                 local={block.local}
                 server={block.server}
               />

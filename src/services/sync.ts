@@ -207,6 +207,7 @@ async function applyPushed(noteId: string, pushed: SyncFields, server: Note): Pr
       _base: pickSyncFields(server),
       _serverUpdatedAt: server.updated_at,
       _syncStatus: editedMeanwhile ? current._syncStatus : 'synced',
+      _conflictBase: undefined,
     })
   })
 }
@@ -272,6 +273,7 @@ async function applyServerNote(server: Note, hasPendingHint = false): Promise<Ap
       ...merged,
       ...synced,
       _syncStatus: conflict ? 'conflict' : 'pending',
+      _conflictBase: conflict ? local._base : undefined,
     })
     if (!conflict) {
       // Make sure the merged result gets pushed
